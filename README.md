@@ -64,6 +64,29 @@ This repository serves as a general template for creating a new [Kestra](https:/
 
 go to http://localhost:8080, your plugin will be available to use
 
+## Proxy
+
+When Kestra reaches Cloudflare R2 through an HTTP proxy, set `proxy` under the storage configuration. It applies to every R2 call (both the synchronous and the asynchronous client) and takes precedence over the JVM proxy flags and `HTTP(S)_PROXY`. Hosts listed in `http.nonProxyHosts` / `NO_PROXY` still go direct.
+
+```yaml
+kestra:
+  storage:
+    type: cloudflare
+    cloudflare:
+      bucket: my-bucket
+      account-id: "<account-id>"
+      access-key-id: "<key>"
+      secret-access-key: "<secret>"
+      proxy:
+        type: HTTP
+        address: proxy.corp.local
+        port: 3128
+        username: kestra
+        password: "<proxy-password>"
+```
+
+`type` defaults to `HTTP`; `DIRECT` disables the proxy and `SOCKS` is not supported. `username` and `password` are optional (Basic authentication) but must be set together.
+
 ## Documentation
 * Full documentation can be found under: [kestra.io/docs](https://kestra.io/docs)
 * Documentation for developing a plugin is included in the [Plugin Developer Guide](https://kestra.io/docs/plugin-developer-guide/)

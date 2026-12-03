@@ -34,4 +34,14 @@ public interface CloudflareConfig {
     )
     @PluginProperty(group = "advanced")
     String getEndpointOverride();
+
+    @Schema(
+        title = "HTTP proxy used for every R2 call.",
+        description = """
+            Configured under `kestra.storage.cloudflare.proxy`. Applies to both the synchronous and the asynchronous R2 clients. \
+            Only HTTP proxies with optional Basic authentication are supported. \
+            When unset or `type: DIRECT`, the JVM proxy settings and `HTTP(S)_PROXY` environment variables keep applying."""
+    )
+    @PluginProperty(group = "connection")
+    ProxyConfiguration getProxy();
 }

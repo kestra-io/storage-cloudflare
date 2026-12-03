@@ -69,6 +69,7 @@ public class CloudflareStorage implements CloudflareConfig, StorageInterface {
     @PluginProperty(secret = true)
     private String secretAccessKey;
     private String endpointOverride;
+    private ProxyConfiguration proxy;
 
     @Hidden
     @Getter(AccessLevel.PRIVATE)

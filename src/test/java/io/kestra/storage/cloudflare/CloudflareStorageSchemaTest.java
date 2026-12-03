@@ -25,6 +25,7 @@ class CloudflareStorageSchemaTest {
         var schema = jsonSchemaGenerator.properties(StorageInterface.class, CloudflareStorage.class);
 
         var properties = (Map<String, Object>) schema.get("properties");
+        assertThat(properties, hasKey("proxy"));
         assertThat(properties, not(hasKey("s3Client")));
         assertThat(properties, not(hasKey("s3AsyncClient")));
     }
