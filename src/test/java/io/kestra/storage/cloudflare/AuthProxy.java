@@ -14,10 +14,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * In-process forward proxy that answers 407 until it gets the expected Basic credentials, then relays
- * to a fixed target. Supports plain forwarding (sync Apache client) and CONNECT tunnels (async CRT client).
- */
+/** In-process forward proxy: 407 until Basic credentials match, then relays to a fixed target (plain and CONNECT). */
 final class AuthProxy implements Closeable {
     private final ServerSocket server;
     private final String expectedAuthorization;

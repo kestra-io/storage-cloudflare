@@ -14,8 +14,6 @@ import org.junit.jupiter.api.extension.ExecutionCondition;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.DockerImageName;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -23,7 +21,6 @@ import java.net.Proxy;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 
@@ -35,14 +32,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @ExtendWith(CloudflareStorageProxyTest.KnownStorageIssues.class)
 class CloudflareStorageProxyTest extends StorageTestSuite {
 
-    private static final String ACCESS_KEY = "testuser";
-    private static final String SECRET_KEY = "testsecret";
+    private static final String ACCESS_KEY = VersityGw.ACCESS_KEY;
+    private static final String SECRET_KEY = VersityGw.SECRET_KEY;
     private static final String PROXY_USER = "kestra";
     private static final String PROXY_PASSWORD = "s3cr3t-proxy-pwd";
-    private static final int PORT = 7070;
 
-    // Pre-existing CloudflareStorage failures (prefix/special-character handling), unrelated to the
-    // proxy: they fail without a proxy too. CloudflareStorageTest never noticed (it runs on local storage).
+    // Pre-existing CloudflareStorage failures unrelated to the proxy, tracked in kestra-io/storage-cloudflare#55.
     static class KnownStorageIssues implements ExecutionCondition {
         private static final Set<String> SKIPPED = Set.of(
             "filesByPrefix", "objectsByPrefix", "deleteByPrefixWithSpaceInFilename", "move"
@@ -52,7 +47,7 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
         public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext context) {
             return context.getTestMethod()
                 .filter(m -> SKIPPED.contains(m.getName()))
-                .map(m -> ConditionEvaluationResult.disabled("Pre-existing CloudflareStorage failure, unrelated to the proxy (fails without a proxy too)"))
+                .map(m -> ConditionEvaluationResult.disabled("Pre-existing CloudflareStorage failure, see kestra-io/storage-cloudflare#55"))
                 .orElse(ConditionEvaluationResult.enabled("ok"));
         }
     }
@@ -64,20 +59,9 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
 
     @BeforeAll
     void start() throws IOException {
-        versityGw = new GenericContainer<>(DockerImageName.parse("versity/versitygw:v1.3.1"))
-            .withEnv("ROOT_ACCESS_KEY", ACCESS_KEY)
-            .withEnv("ROOT_SECRET_KEY", SECRET_KEY)
-            .withEnv("VGW_REGION", "auto")
-            .withEnv("VGW_DATA_DIR", "/tmp/vgw-data")
-            .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint(
-                "sh", "-c", "mkdir -p /tmp/vgw-data && /usr/local/bin/docker-entrypoint.sh posix /tmp/vgw-data"
-            ))
-            .withExposedPorts(PORT)
-            .waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofSeconds(30)));
-        versityGw.start();
-
-        endpoint = "http://" + versityGw.getHost() + ":" + versityGw.getMappedPort(PORT);
-        proxy = new AuthProxy(PROXY_USER, PROXY_PASSWORD, versityGw.getHost(), versityGw.getMappedPort(PORT));
+        versityGw = VersityGw.start();
+        endpoint = VersityGw.endpoint(versityGw);
+        proxy = new AuthProxy(PROXY_USER, PROXY_PASSWORD, versityGw.getHost(), versityGw.getMappedPort(VersityGw.PORT));
 
         proxied = storage(proxyConfig(PROXY_PASSWORD));
     }
@@ -139,10 +123,12 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
         var tenant = IdUtils.create();
         var uri = URI.create("kestra:///proxy/both.txt");
         // sync call (Apache client), then async put (CRT client)
+        var before = proxy.authenticatedUserAgents().size();
         proxied.exists(tenant, null, uri);
         proxied.put(tenant, null, uri, object("hello"));
 
-        var agents = proxy.authenticatedUserAgents();
+        var all = proxy.authenticatedUserAgents();
+        var agents = all.subList(before, all.size());
         assertThat(String.valueOf(agents), agents, not(empty()));
         assertThat("sync Apache client " + agents, agents.stream().anyMatch(ua -> ua.contains("md/http#Apache")), is(true));
         assertThat("async CRT client " + agents, agents.contains("CONNECT"), is(true));
