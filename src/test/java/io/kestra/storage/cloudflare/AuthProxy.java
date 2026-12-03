@@ -15,9 +15,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * In-process forward proxy answering 407 until it receives the expected Basic credentials,
- * then relaying the connection to a fixed target. Plain forwarding and CONNECT tunnels are both supported:
- * the SDK Apache client forwards plain HTTP requests, the CRT client always opens a CONNECT tunnel.
+ * In-process forward proxy that answers 407 until it gets the expected Basic credentials, then relays
+ * to a fixed target. Supports plain forwarding (sync Apache client) and CONNECT tunnels (async CRT client).
  */
 final class AuthProxy implements Closeable {
     private final ServerSocket server;

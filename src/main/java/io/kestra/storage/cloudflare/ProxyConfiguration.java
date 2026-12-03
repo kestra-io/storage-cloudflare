@@ -14,37 +14,47 @@ import java.net.Proxy;
 public class ProxyConfiguration {
 
     @Schema(
-        title = "The proxy type.",
-        description = "`HTTP` (default) routes R2 calls through the proxy, `DIRECT` disables it. `SOCKS` is not supported."
+        title = """
+            The proxy type.""",
+        description = """
+            `HTTP` (default) routes R2 calls through the proxy, `DIRECT` disables it. `SOCKS` is not supported."""
     )
     @PluginProperty(group = "connection")
     @Builder.Default
     private Proxy.Type type = Proxy.Type.HTTP;
 
     @Schema(
-        title = "The proxy host.",
-        description = "A bare host name or IP address, without scheme or path, e.g. `proxy.corp.local`."
+        title = """
+            The proxy host.""",
+        description = """
+            A bare host name or IP address, without scheme or path, e.g. `proxy.corp.local`."""
     )
     @PluginProperty(group = "connection")
     private String address;
 
     @Schema(
-        title = "The proxy port.",
-        description = "A value between 1 and 65535."
+        title = """
+            The proxy port.""",
+        description = """
+            A value between 1 and 65535."""
     )
     @PluginProperty(group = "connection")
     private Integer port;
 
     @Schema(
-        title = "The proxy username.",
-        description = "Used for Basic authentication. Must be set together with the password."
+        title = """
+            The proxy username.""",
+        description = """
+            Used for Basic authentication. Must be set together with the password."""
     )
     @PluginProperty(group = "connection", secret = true)
     private String username;
 
     @Schema(
-        title = "The proxy password.",
-        description = "Used for Basic authentication. Must be set together with the username."
+        title = """
+            The proxy password.""",
+        description = """
+            Used for Basic authentication. Must be set together with the username."""
     )
     @PluginProperty(group = "connection", secret = true)
     private String password;

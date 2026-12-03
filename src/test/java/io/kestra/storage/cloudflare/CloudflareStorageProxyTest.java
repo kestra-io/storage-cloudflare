@@ -2,9 +2,13 @@ package io.kestra.storage.cloudflare;
 
 import io.kestra.core.storage.StorageTestSuite;
 import io.kestra.core.storages.StorageInterface;
-import io.kestra.core.utils.IdUtils;
 import io.kestra.core.storages.StorageObject;
-import org.junit.jupiter.api.*;
+import io.kestra.core.utils.IdUtils;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExecutionCondition;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,12 +41,8 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
     private static final String PROXY_PASSWORD = "s3cr3t-proxy-pwd";
     private static final int PORT = 7070;
 
-    /**
-     * These inherited cases fail against the real R2 storage with or without a proxy (prefix and
-     * special-character handling in CloudflareStorage). The existing CloudflareStorageTest never
-     * noticed, as its field shadows the injected one and runs the suite on the local storage.
-     * They are unrelated to proxy support and not part of its scope.
-     */
+    // Pre-existing CloudflareStorage failures (prefix/special-character handling), unrelated to the
+    // proxy: they fail without a proxy too. CloudflareStorageTest never noticed (it runs on local storage).
     static class KnownStorageIssues implements ExecutionCondition {
         private static final Set<String> SKIPPED = Set.of(
             "filesByPrefix", "objectsByPrefix", "deleteByPrefixWithSpaceInFilename", "move"
@@ -52,7 +52,7 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
         public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext context) {
             return context.getTestMethod()
                 .filter(m -> SKIPPED.contains(m.getName()))
-                .map(m -> ConditionEvaluationResult.disabled("Known CloudflareStorage issue, unrelated to proxy support"))
+                .map(m -> ConditionEvaluationResult.disabled("Pre-existing CloudflareStorage failure, unrelated to the proxy (fails without a proxy too)"))
                 .orElse(ConditionEvaluationResult.enabled("ok"));
         }
     }
@@ -84,13 +84,6 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
 
     @AfterAll
     void stop() throws IOException {
-        // runs after the inherited suite, so the proxy has seen every operation
-        if (proxy != null) {
-            var agents = proxy.authenticatedUserAgents();
-            assertThat(String.valueOf(agents), agents, not(empty()));
-            assertThat("sync Apache client " + agents, agents.stream().anyMatch(ua -> ua.contains("md/http#Apache")), is(true));
-            assertThat("async CRT client " + agents, agents.contains("CONNECT"), is(true));
-        }
         if (proxied != null) {
             proxied.close();
         }
@@ -142,6 +135,20 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
     }
 
     @Test
+    void bothClientsGoThroughProxy() throws IOException {
+        var tenant = IdUtils.create();
+        var uri = URI.create("kestra:///proxy/both.txt");
+        // sync call (Apache client), then async put (CRT client)
+        proxied.exists(tenant, null, uri);
+        proxied.put(tenant, null, uri, object("hello"));
+
+        var agents = proxy.authenticatedUserAgents();
+        assertThat(String.valueOf(agents), agents, not(empty()));
+        assertThat("sync Apache client " + agents, agents.stream().anyMatch(ua -> ua.contains("md/http#Apache")), is(true));
+        assertThat("async CRT client " + agents, agents.contains("CONNECT"), is(true));
+    }
+
+    @Test
     void proxyRejectsUnauthenticatedRequests() throws IOException {
         var before = proxy.challenges();
         try (var socket = new Socket("127.0.0.1", proxy.port())) {
@@ -163,8 +170,8 @@ class CloudflareStorageProxyTest extends StorageTestSuite {
             var putFailure = assertThrows(Exception.class,
                 () -> bad.put(null, null, URI.create("kestra:///proxy/denied.txt"), object("x".repeat(1024))));
 
-            for (Throwable t : new Throwable[]{getFailure, putFailure}) {
-                for (Throwable c = t; c != null; c = c.getCause()) {
+            for (var t : new Throwable[]{getFailure, putFailure}) {
+                for (var c = t; c != null; c = c.getCause()) {
                     assertThat(String.valueOf(c.getMessage()), not(containsString(wrong)));
                 }
             }
