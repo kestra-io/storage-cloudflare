@@ -16,7 +16,7 @@ final class VersityGw {
     }
 
     static GenericContainer<?> start() {
-        var container = new GenericContainer<>(DockerImageName.parse("versity/versitygw:v1.3.1"))
+        var container = new GenericContainer<>(DockerImageName.parse("versity/versitygw:v1.8.0"))
             .withEnv("ROOT_ACCESS_KEY", ACCESS_KEY)
             .withEnv("ROOT_SECRET_KEY", SECRET_KEY)
             .withEnv("VGW_REGION", "auto")

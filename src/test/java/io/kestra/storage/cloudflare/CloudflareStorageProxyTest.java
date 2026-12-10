@@ -9,10 +9,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.extension.ConditionEvaluationResult;
-import org.junit.jupiter.api.extension.ExecutionCondition;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.extension.ExtensionContext;
 import org.testcontainers.containers.GenericContainer;
 
 import java.io.ByteArrayInputStream;
@@ -22,35 +18,18 @@ import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@ExtendWith(CloudflareStorageProxyTest.KnownStorageIssues.class)
 class CloudflareStorageProxyTest extends StorageTestSuite {
 
     private static final String ACCESS_KEY = VersityGw.ACCESS_KEY;
     private static final String SECRET_KEY = VersityGw.SECRET_KEY;
     private static final String PROXY_USER = "kestra";
     private static final String PROXY_PASSWORD = "s3cr3t-proxy-pwd";
-
-    // Pre-existing CloudflareStorage failures unrelated to the proxy, tracked in kestra-io/storage-cloudflare#55.
-    static class KnownStorageIssues implements ExecutionCondition {
-        private static final Set<String> SKIPPED = Set.of(
-            "filesByPrefix", "objectsByPrefix", "deleteByPrefixWithSpaceInFilename", "move"
-        );
-
-        @Override
-        public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext context) {
-            return context.getTestMethod()
-                .filter(m -> SKIPPED.contains(m.getName()))
-                .map(m -> ConditionEvaluationResult.disabled("Pre-existing CloudflareStorage failure, see kestra-io/storage-cloudflare#55"))
-                .orElse(ConditionEvaluationResult.enabled("ok"));
-        }
-    }
 
     private static GenericContainer<?> versityGw;
     private CloudflareStorage proxied;

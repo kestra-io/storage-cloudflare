@@ -34,6 +34,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -151,7 +152,7 @@ public class CloudflareStorage implements CloudflareConfig, StorageInterface {
     public List<URI> allByPrefix(String tenantId, @Nullable String namespace, URI prefix, boolean includeDirectories) {
         String path = getPath(tenantId, prefix);
         return keysForPrefix(path, true, includeDirectories)
-            .map(key -> URI.create("kestra://" + prefix.getPath() + key.substring(path.length())))
+            .map(key -> createUri(prefix.getPath() + key.substring(path.length())))
             .toList();
     }
 
@@ -332,7 +333,7 @@ public class CloudflareStorage implements CloudflareConfig, StorageInterface {
         }
         String path = getPath(uri);
         if (attrs.getType() == FileAttributes.FileType.Directory) {
-            deleteByPrefix(null, path.endsWith("/") ? path : path + "/");
+            deleteKeysByPrefix(path.endsWith("/") ? path : path + "/");
         }
         return deleteSingleObject(path);
     }
@@ -401,9 +402,12 @@ public class CloudflareStorage implements CloudflareConfig, StorageInterface {
         try {
             FileAttributes attrs = getAttributes(tenantId, namespace, from);
             if (attrs.getType() == FileAttributes.FileType.Directory) {
+                // without the trailing slash, a sibling sharing the name prefix (level1 and level12.yml) would be moved as well
+                var sourcePrefix = source.endsWith("/") ? source : source + "/";
+                var destPrefix = dest.endsWith("/") ? dest : dest + "/";
                 String continuationToken = null;
                 do {
-                    var listBuilder = ListObjectsV2Request.builder().bucket(bucket).prefix(source);
+                    var listBuilder = ListObjectsV2Request.builder().bucket(bucket).prefix(sourcePrefix);
                     if (continuationToken != null) {
                         listBuilder.continuationToken(continuationToken);
                     }
@@ -414,7 +418,7 @@ public class CloudflareStorage implements CloudflareConfig, StorageInterface {
                         throw new FileNotFoundException(to + " (Not Found)");
                     }
                     for (S3Object obj : objects) {
-                        moveObject(obj.key(), dest + obj.key().substring(source.length()));
+                        moveObject(obj.key(), destPrefix + obj.key().substring(sourcePrefix.length()));
                     }
                 } while (continuationToken != null);
             } else {
@@ -427,58 +431,80 @@ public class CloudflareStorage implements CloudflareConfig, StorageInterface {
     }
 
     private void moveObject(String oldKey, String newKey) {
-        s3Client.copyObject(CopyObjectRequest.builder()
-            .sourceBucket(bucket).sourceKey(oldKey)
-            .destinationBucket(bucket).destinationKey(newKey)
-            .build());
+        if (oldKey.endsWith("/")) {
+            // some S3-compatible servers fail to copy a folder marker, so it is recreated instead
+            s3Client.putObject(
+                PutObjectRequest.builder().bucket(bucket).key(newKey).build(),
+                RequestBody.empty()
+            );
+        } else {
+            s3Client.copyObject(CopyObjectRequest.builder()
+                .sourceBucket(bucket).sourceKey(oldKey)
+                .destinationBucket(bucket).destinationKey(newKey)
+                .build());
+        }
         deleteSingleObject(oldKey);
     }
 
     @Override
     public List<URI> deleteByPrefix(String tenantId, @Nullable String namespace, URI storagePrefix) throws IOException {
-        return deleteByPrefix(tenantId, getPath(tenantId, storagePrefix));
+        // keys start with the configured path and the tenant, neither of which belongs in a Kestra URI
+        var rootLength = getPath(tenantId, null).length();
+        return deleteKeysByPrefix(getPath(tenantId, storagePrefix)).stream()
+            .map(key -> key.substring(rootLength))
+            .map(key -> createUri(key.endsWith("/") ? key.substring(0, key.length() - 1) : key))
+            .toList();
     }
 
-    private List<URI> deleteByPrefix(String tenantId, String path) throws IOException {
-        ListObjectsResponse listing = s3Client.listObjects(
-            ListObjectsRequest.builder().bucket(bucket).prefix(path).build()
-        );
-
-        @SuppressWarnings("unchecked")
-        List<S3Object> objects = listing.getValueForField("Contents", List.class).get();
-
-        List<ObjectIdentifier> keys = objects.stream()
-            .map(S3Object::key)
-            .map(k -> ObjectIdentifier.builder().key(k).build())
-            .toList();
-
-        if (keys.isEmpty()) {
-            return new ArrayList<>();
-        }
-
+    private List<String> deleteKeysByPrefix(String prefix) throws IOException {
+        var deleted = new ArrayList<String>();
         try {
-            DeleteObjectsResponse result = s3Client.deleteObjects(
-                DeleteObjectsRequest.builder()
-                    .bucket(bucket)
-                    .delete(d -> d.objects(keys))
-                    .build()
-            );
-            return result.deleted().stream()
-                .map(DeletedObject::key)
-                .map(k -> k.endsWith("/") ? k.substring(0, k.length() - 1) : k)
-                .map(k -> createUri(removeTenant(tenantId, k)))
-                .toList();
+            String continuationToken = null;
+            do {
+                // a page holds at most 1000 keys, which is also the DeleteObjects limit
+                var listing = s3Client.listObjectsV2(
+                    ListObjectsV2Request.builder().bucket(bucket).prefix(prefix).continuationToken(continuationToken).build()
+                );
+                continuationToken = listing.isTruncated() ? listing.nextContinuationToken() : null;
+
+                var keys = listing.contents().stream()
+                    .map(object -> ObjectIdentifier.builder().key(object.key()).build())
+                    .toList();
+                if (keys.isEmpty()) {
+                    continue;
+                }
+
+                var response = s3Client.deleteObjects(
+                    DeleteObjectsRequest.builder()
+                        .bucket(bucket)
+                        .delete(d -> d.objects(keys))
+                        .build()
+                );
+                // DeleteObjects answers 200 even when some keys fail, those are only listed in errors()
+                if (response.hasErrors() && !response.errors().isEmpty()) {
+                    var first = response.errors().getFirst();
+                    throw new IOException(
+                        "Failed to delete " + response.errors().size() + " object(s) under '" + prefix + "', first: "
+                            + first.key() + " (" + first.code() + ")"
+                    );
+                }
+                response.deleted().stream()
+                    .map(DeletedObject::key)
+                    .forEach(deleted::add);
+            } while (continuationToken != null);
+            return deleted;
         } catch (AwsServiceException e) {
             throw new IOException(e);
         }
     }
 
-    private static String removeTenant(String tenantId, String k) {
-        return tenantId == null ? "/" + k : k.replaceFirst(tenantId, "");
-    }
-
-    private static URI createUri(String key) {
-        return URI.create("kestra://%s".formatted(key));
+    private static URI createUri(String path) {
+        try {
+            // unlike URI.create, this constructor encodes characters such as spaces
+            return new URI("kestra", "", path.startsWith("/") ? path : "/" + path, null, null);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid Kestra storage path: " + path, e);
+        }
     }
 
     @VisibleForTesting
